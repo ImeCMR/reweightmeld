@@ -76,8 +76,12 @@ def walkers(stages, walker_in_target, g_walker, ess_kish, ess, n_replicas, label
 
 
 @_styled
-def weight_concentration(weight, stage, ess_corrected):
-    """How many frames carry the weight; target weight over time."""
+def weight_concentration(weight, stage, ess_corrected, segment=None):
+    """How many frames carry the weight; target weight over time.
+
+    segment: window index of every frame (Reweighting.segment). With several windows (--segments), the pooled
+    weight per stage steps at window boundaries (each window's mixing fraction is spread over its own stages),
+    so the equilibration check is made within each window: the share of its weight in its first half."""
     ws = np.sort(weight)[::-1]
     cw = np.cumsum(ws)
     fig, (a, b) = plt.subplots(1, 2, figsize=(11, 3.6))
@@ -90,14 +94,30 @@ def weight_concentration(weight, stage, ess_corrected):
     a.set(xlabel="number of frames (highest weight first)", ylabel="cumulative weight",
           title=f"{len(ws)} frames; Kish ESS {kish_ess(weight):.0f}; walker-corrected ESS {ess_corrected:.1f}")
     a.legend(fontsize=8, loc="lower right")
-    us, inv = np.unique(stage, return_inverse=True)
-    wst = np.bincount(inv, weights=weight)
-    k = max(1, len(us) // 50)
-    b.plot(us, wst, color="#cde2fb", lw=0.6, label="per stage")
-    b.plot(us, np.convolve(wst, np.ones(k) / k, mode="same"), color=BLUE, lw=1.5, label=f"running mean ({k} stages)")
-    half = len(us) // 2
-    b.set(xlabel="MELD stage", ylabel="target weight of the stage",
-          title=f"first / second half of the window: {wst[:half].sum():.2f} / {wst[half:].sum():.2f}")
+    segment = np.zeros(len(stage), int) if segment is None else np.asarray(segment)
+    wins = np.unique(segment)
+    k = max(1, len(np.unique(stage)) // 50)
+    first_half = []
+    for n, i in enumerate(wins):
+        m = segment == i
+        us, inv = np.unique(stage[m], return_inverse=True)
+        wst = np.bincount(inv, weights=weight[m])
+        ki = min(k, len(us))
+        b.plot(us, wst, color="#cde2fb", lw=0.6, label="per stage" if n == 0 else None)
+        box = np.ones(ki)                                   # running mean without zero padding at the edges
+        rm = np.convolve(wst, box, mode="same") / np.convolve(np.ones(len(wst)), box, mode="same")
+        b.plot(us, rm, color=BLUE, lw=1.5, label=f"running mean ({k} stages)" if n == 0 else None)
+        if n > 0:
+            b.axvline(us[0], color=GREY, lw=0.8, ls="--", label="window boundary" if n == 1 else None)
+        first_half.append(wst[: len(us) // 2].sum() / wst.sum())
+    if len(wins) == 1:
+        title = f"first / second half of the window: {first_half[0]:.2f} / {1 - first_half[0]:.2f}"
+    else:
+        fh = np.array(first_half)
+        lo, hi = int(np.argmin(fh)), int(np.argmax(fh))
+        title = (f"{len(wins)} windows: first half of each window holds\n"
+                 f"{fh[lo]:.2f} (window {wins[lo]}) to {fh[hi]:.2f} (window {wins[hi]}) of its weight")
+    b.set(xlabel="MELD stage", ylabel="target weight of the stage", title=title)
     b.legend(fontsize=8)
     return fig
 
