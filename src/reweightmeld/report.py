@@ -44,7 +44,7 @@ def diagnostics(run, rw, out_dir, show=False):
         m = np.isin(rw.perm_stages, w["stages"])
         _emit(plots.walkers(rw.perm_stages[m], rw.walker_ids[m, t], w["g_walker"], w["ess_kish"], w["ess"], R, lab),
               out_dir, f"8d_walkers_window{i}", show, files)
-    _emit(plots.weight_concentration(rw.weight, rw.stage, sum(w["ess"] for w in rw.windows)),
+    _emit(plots.weight_concentration(rw.weight, rw.stage, sum(w["ess"] for w in rw.windows), rw.segment),
           out_dir, "8ef_weight_concentration_time", show, files)
     if rw.weight_bayes is not None:
         _emit(plots.bayes_uncertainty(rw.weight, rw.weight_bayes, rw.weight_bayes_std),
