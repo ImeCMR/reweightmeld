@@ -47,7 +47,7 @@ def diagnostics(run, rw, out_dir, show=False):
     _emit(plots.weight_concentration(rw.weight, rw.stage, sum(w["ess"] for w in rw.windows), rw.segment),
           out_dir, "8ef_weight_concentration_time", show, files)
     if rw.weight_bayes is not None:
-        _emit(plots.bayes_uncertainty(rw.weight, rw.weight_bayes, rw.weight_bayes_std),
+        _emit(plots.bayes_uncertainty(rw.weight, rw.weight_bayes, rw.weight_bayes_std, segment=rw.segment),
               out_dir, "8g_bayesmbar_uncertainty", show, files)
     return files
 
@@ -88,7 +88,7 @@ def structure(run, rw, out_dir, prefix=None, n_analysis=2000, n_states=5, restra
     rg = {k: analysis.radius_of_gyration(tr) for k, tr in sets.items()}
     _emit(plots.rmsf_rg(rmsf, rg, colours), out_dir, "9c_rmsf_rg", show, files)
     Mw, Mt = analysis.contact_probability(sets[names[0]]), analysis.contact_probability(sets[names[1]])
-    _emit(plots.contact_maps(Mw, Mt, "reweighted", names[1]), out_dir, "9d_contact_maps", show, files)
+    _emit(plots.contact_maps(Mw, Mt, "reweighted", f"slot {t} frames"), out_dir, "9d_contact_maps", show, files)
 
     out = {"files": files, "states": S, "rmsf": rmsf, "rg": rg}
     if restraints:
