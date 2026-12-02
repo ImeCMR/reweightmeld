@@ -123,23 +123,33 @@ def weight_concentration(weight, stage, ess_corrected, segment=None):
 
 
 @_styled
-def bayes_uncertainty(weight, weight_bayes, weight_bayes_std, coverage=0.999):
-    """Relative BayesMBAR uncertainty of the frames carrying `coverage` of the weight; Bayes vs MBAR weights."""
+def bayes_uncertainty(weight, weight_bayes, weight_bayes_std, coverage=0.999, segment=None):
+    """Relative BayesMBAR uncertainty of the frames carrying `coverage` of the weight; Bayes vs MBAR weights.
+
+    segment: window index of every frame. Each window has its own BayesMBAR posterior, so with several windows
+    the frames fall on one curve per window; they are coloured by window."""
     order = np.argsort(-weight)
     top = order[: int(np.searchsorted(np.cumsum(weight[order]), coverage) + 1)]
     rel = weight_bayes_std[top] / weight[top]
+    seg = np.zeros(len(top), int) if segment is None else np.asarray(segment)[top]
+    wins = np.unique(seg)
+    multi = len(wins) > 1
+    colours = [plt.cm.tab10(n % 10) for n in range(len(wins))] if multi else [BLUE]
     fig, (a, b) = plt.subplots(1, 2, figsize=(11, 3.6))
-    a.scatter(weight[top], rel, s=3, color=BLUE, alpha=0.4)
+    for i, c in zip(wins, colours):
+        m = seg == i
+        lab = f"window {i}" if multi else None
+        a.scatter(weight[top][m], rel[m], s=3, color=c, alpha=0.4, label=lab)
+        b.scatter(weight[top][m], weight_bayes[top][m], s=3, color=c, alpha=0.4, label=lab)
     a.axhline(1, color="k", ls="--", lw=1, label="std = weight")
     a.set(xscale="log", yscale="log", xlabel="MBAR weight of the frame", ylabel="BayesMBAR std / weight",
           title=f"Frames carrying {coverage:.1%} of the weight ({len(top)} frames)")
-    a.legend(fontsize=8)
-    b.scatter(weight[top], weight_bayes[top], s=3, color=BLUE, alpha=0.4)
+    a.legend(fontsize=7, markerscale=3, ncol=2 if multi else 1)
     lim = [weight[top].min(), weight[top].max()]
     b.plot(lim, lim, color="k", ls="--", lw=1, label="y = x")
     b.set(xscale="log", yscale="log", xlabel="MBAR weight", ylabel="BayesMBAR posterior-mean weight",
           title=f"weight-averaged relative std {np.average(rel, weights=weight[top]):.2f}")
-    b.legend(fontsize=8)
+    b.legend(fontsize=7, markerscale=3, ncol=2 if multi else 1)
     return fig
 
 
@@ -195,36 +205,55 @@ def rmsf_rg(rmsf, rg, colours):
 
 @_styled
 def contact_maps(M_upper, M_lower, upper_label, lower_label):
-    M = np.triu(M_upper, 1) + np.tril(M_lower.T, -1)
+    """Left: M_upper drawn above the diagonal, M_lower below it. Right: M_upper − M_lower (symmetric).
+    In the report: upper = reweighted ensemble (all slots, drawn by MBAR weight), lower = frames saved in the
+    target slot (drawn without weights).
+
+    M_upper / M_lower are upper-triangular (i < j). With origin="lower" the row index grows upward, so a
+    matrix entry [row, col] with row > col is drawn ABOVE the diagonal: M_upper goes in transposed (tril)."""
+    M = np.tril(M_upper.T, -1) + np.triu(M_lower, 1)
     fig, (a, b) = plt.subplots(1, 2, figsize=(11, 4.6))
     im = a.imshow(M, cmap="Blues", vmin=0, vmax=1, origin="lower")
-    a.set(xlabel="residue", ylabel="residue", title=f"Cα contacts < 8 Å: upper = {upper_label}, lower = {lower_label}")
-    fig.colorbar(im, ax=a, fraction=0.046)
+    a.set(xlabel="residue", ylabel="residue",
+          title=f"Cα contact probability (< 8 Å)\nabove diagonal: {upper_label}; below: {lower_label}")
+    fig.colorbar(im, ax=a, fraction=0.046, label="contact probability")
     D = np.triu(M_upper - M_lower, 1)
     lim = max(0.05, float(np.abs(D).max()))
     im2 = b.imshow(D + D.T, cmap="RdBu_r", vmin=-lim, vmax=lim, origin="lower")
-    b.set(xlabel="residue", ylabel="residue", title=f"{upper_label} − {lower_label}")
-    fig.colorbar(im2, ax=b, fraction=0.046)
+    b.set(xlabel="residue", ylabel="residue",
+          title=f"Difference: {upper_label} minus {lower_label}\n"
+                f"red: more often {upper_label}; blue: more often {lower_label}")
+    fig.colorbar(im2, ax=b, fraction=0.046, label="difference in contact probability")
     return fig
 
 
 @_styled
 def restraint_satisfaction(sat, kinds, separation, colours, reference):
-    """sat: {set: (frames, groups) bool}. Per-structure satisfaction by kind; per-group satisfaction vs |i-j|."""
-    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 3.8))
-    for k, s in sat.items():
-        for i, kind in enumerate(np.unique(kinds)):
-            frac = s[:, kinds == kind].mean(1)
-            a.hist(frac, bins=30, histtype="step", lw=1.5, color=colours.get(k, GREY), ls=["-", "--", ":"][i % 3],
-                   density=True, label=f"{k}, {kind}: mean {frac.mean():.2f}")
-    a.set(xlabel="fraction of groups satisfied per structure", ylabel="density", title="Restraint satisfaction per structure")
-    a.legend(fontsize=7)
-    pg = sat[reference].mean(0)
-    for i, kind in enumerate(np.unique(kinds)):
+    """sat: {set: (frames, groups) bool}. One histogram panel per restraint kind (fraction of that kind's groups
+    satisfied per structure, every set), then per-group satisfaction in the `reference` set vs sequence
+    separation."""
+    ukinds = np.unique(kinds)
+    fig, axs = plt.subplots(1, len(ukinds) + 1, figsize=(4.3 * (len(ukinds) + 1), 3.9), squeeze=False)
+    axs = axs[0]
+    for a, kind in zip(axs, ukinds):
         m = kinds == kind
-        b.scatter(separation[m], pg[m], s=6, alpha=0.6, label=kind)
+        for k, s in sat.items():
+            frac = s[:, m].mean(1)
+            a.hist(frac, bins=(np.arange(m.sum() + 2) - 0.5) / m.sum(), histtype="step", lw=1.5,  # 1 bin per count
+                   color=colours.get(k, GREY),
+                   density=True, label=f"{k}: mean {frac.mean():.2f}")
+        hi = max(s[:, m].mean(1).max() for s in sat.values())
+        a.set(xlim=(0, min(1.0, hi * 1.15 + 0.02)), xlabel=f"fraction of the {m.sum()} {kind} groups satisfied",
+              ylabel="density (structures)", title=f"{kind}: satisfaction per structure")
+        a.set_ylim(top=a.get_ylim()[1] * 1.4)                         # headroom: legend above the bars
+        a.legend(fontsize=7, loc="upper right")
+    b = axs[-1]
+    pg = sat[reference].mean(0)
+    for kind, c in zip(ukinds, (GREEN, "#8a4fd0", RED, GREY)):     # not the set colours of the other panels
+        m = kinds == kind
+        b.scatter(separation[m], pg[m], s=8, alpha=0.6, color=c, label=kind)
+    title = f"per group: {np.mean(pg < 0.5):.0%} of groups satisfied\nby < half the ensemble"
     b.set(xscale="symlog", xlabel="sequence separation |i − j| (closest line of the group)",
-          ylabel=f"fraction of {reference} structures satisfying",
-          title=f"per group: {np.mean(pg < 0.5):.0%} of groups satisfied by < half the ensemble")
-    b.legend(fontsize=8)
+          ylabel=f"fraction of {reference}\nstructures satisfying", title=title)
+    b.legend(fontsize=7)
     return fig
